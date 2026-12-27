@@ -1,0 +1,53 @@
+<!doctype html><meta charset=utf-8><title>BotArena</title>
+<style>body{font-family:system-ui;margin:24px;background:#0f172a;color:#e2e8f0}button,select,input{margin:4px;padding:8px}section{background:#1e293b;padding:16px;margin:12px 0;border-radius:12px}table{border-collapse:collapse}td,th{border:1px solid #475569;padding:6px 10px}</style>
+<h1>BotArena</h1><p>Sealed-bid delivery duels. Deterministic replay.</p>
+<section><h2>Arena / Replay</h2>
+<label>Bot A <select id=a></select></label><label>Bot B <select id=b></select></label>
+<label>Seed <input id=seed value=42></label>
+<button onclick=start()>Start</button><button onclick=step(1)>Step ▶</button><button onclick=step(-1)>◀ Back</button>
+<button onclick=play()>Play/Pause</button><button onclick=exp()>Export JSON</button>
+<input type=file id=imp onchange=impf(event)>
+<div id=meta></div><div id=view></div></section>
+<section><h2>Leaderboard</h2><div id=board></div></section>
+<section><h2>Version comparison</h2><button onclick=compare()>Compare Marge v1 vs v2</button><div id=cmp></div></section>
+<section><h2>Developer</h2><p>Bot interface: <code>bot(state) =&gt; bid | null</code>. State: {order:{size,ceiling},capacity,ordersLeft,score,seat}. Valid bid: integer, &gt;3×size, ≤ceiling, capacity≥size. Lowest wins; seat priority breaks ties. Winner profit = bid − 3×size.</p></section>
+<script>
+function rng(s){let x=0;for(c of String(s))x=(x*31+c.charCodeAt(0))>>>0;return()=> (x=(x*1664525+1013904223)>>>0)/2**32}
+const BOTS={
+ Sprint:s=>{let c=3*s.order.size;return Math.min(s.order.ceiling,c+1)},
+ Marge:s=>{let c=3*s.order.size;return Math.min(s.order.ceiling,c+Math.max(2,Math.round(s.order.size*1.5)))},
+ Taktik:s=>{let c=3*s.order.size,urg=s.capacity/(s.ordersLeft||1);return Math.min(s.order.ceiling,c+(urg>1.2?1:4))},
+ "Zufall-fix":s=>{let r=rng(s.seed+'-'+s.i+'-'+s.seat)(),c=3*s.order.size;return Math.min(s.order.ceiling,c+1+Math.floor(r*5))},
+ "Marge-v2":s=>{let c=3*s.order.size;return Math.min(s.order.ceiling,c+Math.max(1,Math.round(s.order.size*1.2)))}
+};
+for(let id of['a','b']){let el=document.getElementById(id);Object.keys(BOTS).forEach(n=>el.add(new Option(n,n)))}b.selectedIndex=1;
+function orders(seed){let r=rng(seed),o=[];for(let i=0;i<30;i++){let size=1+Math.floor(r()*5);o.push({size,ceiling:Math.max(8,Math.min(28,3*size+2+Math.floor(r()*12)))})}return o}
+function duel(A,B,seed){let log=[],tot=[0,0];
+ for(let leg=0;leg<2;leg++){let names=leg?[B,A]:[A,B],cap=[24,24],score=[0,0],os=orders(seed);
+  os.forEach((order,i)=>{let bids=names.map((n,seat)=>{let bid=BOTS[n]({order,capacity:cap[seat],ordersLeft:30-i,score:score[seat],seat,seed,i});
+    return (Number.isInteger(bid)&&bid>3*order.size&&bid<=order.ceiling&&cap[seat]>=order.size)?bid:null});
+   let win=bids[0]==null&&bids[1]==null?-1:bids[0]==null?1:bids[1]==null?0:bids[0]<=bids[1]?0:1,why=win<0?'no valid bid':bids[0]==bids[1]?'tie: seat priority':'lowest valid bid';
+   if(win>=0){cap[win]-=order.size;score[win]+=bids[win]-3*order.size}
+   log.push({leg,i,order,bots:names,bids,winner:win<0?null:names[win],why,cap:[...cap],score:[...score]});});
+  tot[leg?1:0]+=score[0];tot[leg?0:1]+=score[1];}
+ return{seed,A,B,log,total:tot,winner:tot[0]==tot[1]?'draw':tot[0]>tot[1]?A:B}}
+function hash(o){let s=JSON.stringify(o),h=5381;for(c of s)h=((h*33)^c.charCodeAt(0))>>>0;return h.toString(16)}
+let cur=null,pos=0,timer=null;
+function start(){cur=duel(a.value,b.value,seed.value);pos=0;render()}
+function step(d){pos=Math.max(0,Math.min(cur.log.length,pos+d));render()}
+function play(){timer?clearInterval(timer):timer=setInterval(()=>{step(1);if(pos>=cur.log.length)play()},600);if(!timer)timer=null}
+function render(){meta.innerHTML=`Seed <b>${cur.seed}</b> · Hash <b>${hash(cur.log)}</b> · ${cur.A} ${cur.total[0]} — ${cur.total[1]} ${cur.B} · Winner: ${cur.winner} · Order ${pos}/60`;
+ view.innerHTML=pos?(()=>{let e=cur.log[pos-1];return `<p>Leg ${e.leg+1} Order ${e.i+1}: size ${e.order.size}, ceiling ${e.order.ceiling}<br>${e.bots[0]} bid ${e.bids[0]??'pass'} vs ${e.bots[1]} bid ${e.bids[1]??'pass'}<br>Winner: <b>${e.winner??'none'}</b> (${e.why})<br>Capacity ${e.cap} · Score ${e.score}</p>`})():'Press Step.'}
+function board(){let names=Object.keys(BOTS).slice(0,4),st={};names.forEach(n=>st[n]={w:0,d:0,l:0,pts:0,score:0,g:0});
+ for(let x of names)for(let y of names)if(x<y){let d=duel(x,y,'league');st[x].score+=d.total[0];st[y].score+=d.total[1];st[x].g++;st[y].g++;
+  if(d.winner=='draw'){st[x].d++;st[y].d++;st[x].pts++;st[y].pts++}else{let w=d.winner,l=w==x?y:x;st[w].w++;st[l].l++;st[w].pts+=3}}
+ boardEl.innerHTML='<table><tr><th>Bot<th>W<th>D<th>L<th>Points<th>Avg score</tr>'+names.map(n=>`<tr><td>${n}<td>${st[n].w}<td>${st[n].d}<td>${st[n].l}<td>${st[n].pts}<td>${(st[n].score/st[n].g).toFixed(1)}</tr>`).join('')+'</table>'}
+const boardEl=document.getElementById('board');board();
+function compare(){let rows='',changed=0;for(let opp of['Sprint','Taktik','Zufall-fix']){let x=duel('Marge',opp,'cmp'),y=duel('Marge-v2',opp,'cmp');
+ let diff=x.log.filter((e,i)=>e.winner!=y.log[i].winner).length;changed+=diff;
+ rows+=`<p>vs ${opp}: v1 ${x.total[0]} → v2 ${y.total[0]} (Δ ${y.total[0]-x.total[0]}), changed orders ${diff}</p>`}
+ cmp.innerHTML=rows+`<p>Total changed orders: ${changed}</p>`}
+function exp(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cur,null,2)]));a.download='duel.json';a.click()}
+function impf(e){e.target.files[0].text().then(t=>{cur=JSON.parse(t);pos=0;render()})}
+start();
+</script>
